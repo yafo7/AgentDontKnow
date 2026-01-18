@@ -17,7 +17,7 @@ public class StoryChapterContext
 
     [Header("Surface Layer (明线)")]
     public string SurfaceTitle;
-    public string SurfaceBackground;
+    [TextArea] public string SurfaceBackground; // 建议加 TextArea 方便 Inspector 查看
     
     [Header("Shadow Layer (暗线)")]
     public string HiddenTruth;
@@ -40,6 +40,24 @@ public class MissionPacket
     public bool IsCompleted;
 }
 
+// [新增] 搜证交互单项 (按钮)
+[System.Serializable]
+public class SceneItem
+{
+    public string Name;        // 按钮上显示的文字 (例如 "办公桌", "奇怪的玩偶")
+    [TextArea] public string ResultText;  // 点击后的反馈文本 (例如 "你发现了...", "什么都没有")
+    public bool IsTrap;        // 是否是干扰项 (True = 无厘头/无线索, False = 有线索)
+    public ClueData LootClue;  // 掉落的线索 (引用 WorldSchema 里的 ClueData)
+}
+
+// [新增] 犯罪现场数据包 (环境 + 选项)
+[System.Serializable]
+public class SceneSearchData
+{
+    [TextArea] public string Description; // 场景的环境描写
+    public List<SceneItem> Interactables; // 交互选项列表 (必须是4个)
+}
+
 // [核心] 世界生成整合包 (World Generation Package)
 // 用于一次性接收 AI 返回的 JSON
 [System.Serializable]
@@ -53,6 +71,9 @@ public class WorldGenerationPackage
     
     // 3. AI 设计的任务链
     public List<MissionPacket> mission_chain;
+
+    // 4. [新增] AI 构建的犯罪现场
+    public SceneSearchData crime_scene;
 }
 
 [System.Serializable]
