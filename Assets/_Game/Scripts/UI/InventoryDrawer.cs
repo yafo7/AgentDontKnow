@@ -21,10 +21,10 @@ public class InventoryDrawer : MonoBehaviour
     {
         rectTransform = GetComponent<RectTransform>();
         
-        // --- [修改点 1] 初始化位置 ---
-        // 左侧抽屉：Pivot(0, 0.5), Anchor(Middle Left)
-        // 关闭状态 = 向左移出屏幕 = X 轴为负的宽度
-        rectTransform.anchoredPosition = new Vector2(-PanelWidth, 0); 
+        // --- [修改点 1] 初始化位置 (右侧模式) ---
+        // 右侧抽屉：Pivot(1, 0.5), Anchor(Middle Right)
+        // 关闭状态 = 向右移出屏幕 = X 轴为正的宽度
+        rectTransform.anchoredPosition = new Vector2(PanelWidth, 0); 
         
         UpdateVisuals(false);
 
@@ -56,10 +56,10 @@ public class InventoryDrawer : MonoBehaviour
     {
         Vector2 startPos = rectTransform.anchoredPosition;
         
-        // --- [修改点 2] 目标位置计算 ---
-        // 打开：X = 0 (回到屏幕内)
-        // 关闭：X = -PanelWidth (向左藏到屏幕外)
-        Vector2 targetPos = open ? new Vector2(0, 0) : new Vector2(-PanelWidth, 0);
+        // --- [修改点 2] 目标位置计算 (右侧模式) ---
+        // 打开：X = 0 (回到屏幕内，贴着右边缘)
+        // 关闭：X = PanelWidth (向右完全藏到屏幕外)
+        Vector2 targetPos = open ? new Vector2(0, 0) : new Vector2(PanelWidth, 0);
 
         float time = 0;
         while (time < SlideDuration)
@@ -77,10 +77,10 @@ public class InventoryDrawer : MonoBehaviour
         if (BtnText)
         {
             // --- [修改点 3] 箭头方向调整 ---
-            // 抽屉在左边：
-            // 打开时(Open)，需要向左收起，箭头朝左 "<<"
-            // 关闭时(Close)，需要向右拉出，箭头朝右 ">>"
-            BtnText.text = open ? "<<" : "背包>>"; 
+            // 抽屉在右边：
+            // 打开时(Open)，需要向右收起，箭头朝右 ">>"
+            // 关闭时(Close)，需要向左拉出，箭头朝左 "<<"
+            BtnText.text = open ? ">>" : "<<背包"; 
         }
     }
 }

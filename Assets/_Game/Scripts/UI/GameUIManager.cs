@@ -9,9 +9,10 @@ public class GameUIManager : MonoBehaviour
     public static GameUIManager Instance;
 
     [Header("=== 1. 顶层流程 (Flow Layers) ===")]
-    public GameObject Panel_Briefing; // 1_Panel_Briefing
-    public GameObject Panel_MainHub;  // 2_Panel_Main_Hub
-    public GameObject Panel_Ending;   // 3_Panel_Ending
+    public GameObject Panel_StartMenu; 
+    public GameObject Panel_Briefing;  
+    public GameObject Panel_MainHub;   
+    public GameObject Panel_Ending;    
 
     [Header("=== 2. Hub 层级 (Home Layer) ===")]
     public GameObject Layer_Hub_Home;      
@@ -23,12 +24,12 @@ public class GameUIManager : MonoBehaviour
     public InventoryDrawer InventoryDrawerController; 
 
     [Header("=== 4. 按钮绑定 ===")]
-    public Button Btn_StartMission; // Briefing页的开始按钮
+    public Button Btn_StartMission; // 位于 2_State_CaseFile 中的开始按钮
 
-    public Button Btn_Entry_Search;
-    public Button Btn_Entry_Talk;     
-    public Button Btn_Entry_Think;    
-
+    // [删除] 原来的 Btn_Entry_Search 等按钮引用已移除
+    // 因为现在由 HomeController 接管了
+    
+    // 返回按钮依然保留，因为它们位于各个子 Layer 中，属于全局管理的范畴
     public Button Btn_Back_Search;
     public Button Btn_Back_Talk;
     public Button Btn_Back_Think;
@@ -49,9 +50,7 @@ public class GameUIManager : MonoBehaviour
     public Button ExecuteSynthesisBtn; 
 
     [Header("Briefing Specifics")]
-    // [新增] 专门用于 Briefing 界面显示剧情的文本框
-    // 请在 Unity Inspector 中把 1_Panel_Briefing 下显示的那个 Text 拖进去
-    public TMP_Text BriefingText; 
+    public BriefingController BriefingController; 
 
     [Header("Dashboard")]
     public TMP_Text MissionTitleText;
@@ -64,6 +63,7 @@ public class GameUIManager : MonoBehaviour
     private List<ClueData> selectedClues = new List<ClueData>();
     private Dictionary<string, GameObject> cardMap = new Dictionary<string, GameObject>();
 
+    // Agent 吐槽仍然保留，用于 ClueCard 点击时的反馈
     private string[] agentSillyComments = new string[] {
         "“哇！这个看起来...完全不能吃呢。”",
         "“已记录。数据分类：‘人类的奇怪收藏’。”",
@@ -75,78 +75,65 @@ public class GameUIManager : MonoBehaviour
     {
         Instance = this;
 
-        // 1. 流程开始
+        // 1. 流程开始按钮
         if (Btn_StartMission) 
         {
             Btn_StartMission.onClick.AddListener(StartGameFlow);
-            // [关键修改] 初始状态：禁用按钮！
             Btn_StartMission.interactable = false; 
         }
 
-        // 2. Hub 入口
-        if (Btn_Entry_Search) Btn_Entry_Search.onClick.AddListener(() => EnterSpecificMode(HubState.Search));
-        if (Btn_Entry_Talk)   Btn_Entry_Talk.onClick.AddListener(() => EnterSpecificMode(HubState.Interrogate));
-        if (Btn_Entry_Think)  Btn_Entry_Think.onClick.AddListener(() => EnterSpecificMode(HubState.Deduce));
+        // [删除] 移除了 Btn_Entry_xxx 的绑定代码
+        // 现在这些绑定逻辑在 HomeController.Start() 里
 
-        // 3. 返回按钮
+        // 2. 返回按钮
         if (Btn_Back_Search) Btn_Back_Search.onClick.AddListener(BackToHub);
         if (Btn_Back_Talk)   Btn_Back_Talk.onClick.AddListener(BackToHub);
         if (Btn_Back_Think)  Btn_Back_Think.onClick.AddListener(BackToHub);
 
-        // 4. 功能按钮
+        // 3. 功能按钮
         if (SubmitChatBtn) SubmitChatBtn.onClick.AddListener(OnSubmitChat);
         if (ExecuteSynthesisBtn) ExecuteSynthesisBtn.onClick.AddListener(OnExecuteSynthesis);
     }
 
     void Start()
     {
-        ShowBriefing();
+        if (Panel_StartMenu) Panel_StartMenu.SetActive(true);
+        if (Panel_Briefing) Panel_Briefing.SetActive(false);
+        if (Panel_MainHub) Panel_MainHub.SetActive(false);
+        if (Panel_Ending) Panel_Ending.SetActive(false);
         
-        // 确保背包关闭
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
 
-        // [关键修改] 订阅 WorldManager 的生成完成事件
         if (WorldManagerAgent.Instance != null)
         {
             WorldManagerAgent.Instance.OnGenerationFinished += OnWorldReady;
-        }
-        else
-        {
-            UpdateLoadingStatus("错误：未找到世界管理器");
         }
     }
 
     void OnDestroy()
     {
-        // 养成好习惯，销毁时取消订阅
         if (WorldManagerAgent.Instance != null)
         {
             WorldManagerAgent.Instance.OnGenerationFinished -= OnWorldReady;
         }
     }
 
-    // --- 加载逻辑 ---
-
-    // 供 WorldManager 调用显示进度
     public void UpdateLoadingStatus(string status)
     {
-        if (BriefingText) BriefingText.text = $"[SYSTEM]: {status}...";
+        Debug.Log($"[SYSTEM LOADING]: {status}");
     }
 
-    // [核心] 当 AI 生成完毕后被调用
     void OnWorldReady(string title, string storyBackground)
     {
-        // 1. 更新 Briefing 页面的剧情文本
-        if (BriefingText) BriefingText.text = $"【档案编号 X-99】\n\n{storyBackground}\n\n[指令]: 点击下方按钮接入神经网路。";
-        
-        // 2. 更新游戏内的 Dashboard (可选)
+        if (BriefingController) BriefingController.StartBriefingSequence(title, storyBackground);
         UpdateMissionDisplay(title, storyBackground);
 
-        // 3. 解锁开始按钮
+        if (Panel_StartMenu) Panel_StartMenu.SetActive(false);
+        if (Panel_Briefing) Panel_Briefing.SetActive(true);
+
         if (Btn_StartMission)
         {
             Btn_StartMission.interactable = true;
-            // 如果按钮下有 Text 子物体，可以改个颜色或者文字
             var btnText = Btn_StartMission.GetComponentInChildren<TMP_Text>();
             if (btnText) btnText.text = ">>> 接入系统 <<<";
         }
@@ -169,8 +156,6 @@ public class GameUIManager : MonoBehaviour
         BackToHub();
     }
 
-    // --- 核心状态机逻辑 (Hub/Back) ---
-
     public void BackToHub()
     {
         CurrentState = HubState.Home;
@@ -184,7 +169,8 @@ public class GameUIManager : MonoBehaviour
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
         ClearSelection();
         
-        AddLog("【系统】已中断连接，返回基地。", "#AAAAAA");
+        // 可以在这里调用 HomeController 更新状态，例如:
+        // Layer_Hub_Home.GetComponent<HomeController>().AgentSay("欢迎回来，长官。");
     }
 
     public void EnterSpecificMode(HubState mode)
@@ -218,29 +204,20 @@ public class GameUIManager : MonoBehaviour
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
     }
 
-    // --- 线索点击 & 辅助方法 (保持不变) ---
+    // --- 辅助方法 (保持不变) ---
     public void OnClueCardClicked(ClueData clue)
     {
+        // 只有在非 Home 模式下才处理点击（Home 模式下点击可能是为了看大图，后续可扩展）
         switch (CurrentState)
         {
-            case HubState.Home:
-                string sillyComment = agentSillyComments[Random.Range(0, agentSillyComments.Length)];
-                AddLog($"你向 Agent 展示了 [{clue.Name}]...", "#FFFF00");
-                AddLog($"Agent: {sillyComment}", "#00FF00");
-                break;
-
             case HubState.Search:
                 AddLog($"=== 物品详情: {clue.Name} ===", "#FFFFFF");
                 AddLog($"{clue.Description}", "#AAAAAA");
                 break;
-
             case HubState.Interrogate:
                 if (GameplayManager.Instance.CurrentTarget != null)
                     GameplayManager.Instance.PresentClueToCurrentTarget(clue);
-                else
-                    AddLog("【提示】请先连接一个目标再出示。", "#FF0000");
                 break;
-
             case HubState.Deduce:
                 if (selectedClues.Contains(clue)) {
                     selectedClues.Remove(clue);
@@ -253,7 +230,6 @@ public class GameUIManager : MonoBehaviour
         }
     }
 
-    // ... (RefreshInventoryUI, AddLog, OnExecuteSynthesis 等保持原样) ...
     public void RefreshInventoryUI(List<ClueData> inventory)
     {
         if (InventoryRoot == null || ClueCardPrefab == null) return;

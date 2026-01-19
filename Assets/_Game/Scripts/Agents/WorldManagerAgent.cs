@@ -20,13 +20,21 @@ public class WorldManagerAgent : MonoBehaviour
 
     void Awake() { if (Instance == null) Instance = this; }
     
-    void Start() { StartCoroutine(InitChapterOne()); }
+    // [修改 1] Start 不再自动执行，而是等待 StartMenu 呼叫
+    void Start() { }
 
-    IEnumerator InitChapterOne()
+    // [修改 2] 公开方法，供 UI 控制器调用并传入用户设定
+    public void StartGenerationWithUserPrefs(string userPreferences)
+    {
+        StartCoroutine(InitChapterOne(userPreferences));
+    }
+
+    // [修改 3] 协程增加参数接收用户设定
+    IEnumerator InitChapterOne(string userPrefs)
     {
         // 1. 通知 UI 正在加载
         if(GameUIManager.Instance) 
-            GameUIManager.Instance.UpdateLoadingStatus("正在构建逻辑闭环与犯罪现场... (Generating World)");
+            GameUIManager.Instance.UpdateLoadingStatus("正在根据您的设定构建世界... (Generating World)");
 
         // --- Prompt 配置 (白井智之风格 - 逻辑流) ---
         string context = @"
@@ -41,21 +49,24 @@ The crime mechanics must rely on institutional blind spots or twisted legal/soci
 - Tone: Calm, Clinical, Precise.
 ";
 
-        // --- 核心 Prompt 升级：集成 Scene Generation ---
+        // --- 核心 Prompt 升级：集成 Scene Generation + 用户偏好 ---
+        // [修改 4] 将 userPrefs 插入到 Prompt 中
         string systemPrompt = $@"You are the Lead Writer.
         [SETTING]: 
         {context}
         
+        {userPrefs}
+
         [TASK]: 
-        1. Design a Logic-Driven Mystery based on the SETTING.
+        1. Design a Logic-Driven Mystery based on the SETTING and User Preferences.
         2. Generate **3 distinct NPCs** (Witnesses/Suspects).
         3. Create a **Sequential Detective Mission Chain**.
         4. **GENERATE A CRIME SCENE**:
-           - Provide a vivid 'Description' of the location.
-           - Create EXACTLY 4 interactable items ('Interactables').
-           - **Rule of 4**: 
-             * 3 items MUST be Valid Clues (contain 'LootClue').
-             * 1 item MUST be a 'Red Herring' (Trap). It is a nonsense/funny item with NO clue. (e.g., 'A cat judging you', 'Empty pizza box').
+            - Provide a vivid 'Description' of the location.
+            - Create EXACTLY 4 interactable items ('Interactables').
+            - **Rule of 4**: 
+              * 3 items MUST be Valid Clues (contain 'LootClue').
+              * 1 item MUST be a 'Red Herring' (Trap). It is a nonsense/funny item with NO clue. (e.g., 'A cat judging you', 'Empty pizza box').
         
         [OUTPUT REQUIREMENT]: 
         1. **OUTPUT ONLY RAW JSON**. Do not include markdown tags, introduction, or explanations.
@@ -198,8 +209,6 @@ The crime mechanics must rely on institutional blind spots or twisted legal/soci
     }
 
     // --- [核心交互] 处理搜证请求 ---
-    // 被 SearchUIManager 调用
-    // 返回值：显示在文本框里的结果文本
     public string InvestigateItem(int index)
     {
         // 安全检查
@@ -214,7 +223,6 @@ The crime mechanics must rely on institutional blind spots or twisted legal/soci
         if (item.IsTrap)
         {
             // --- 情况 A: 干扰项 (无厘头) ---
-            // 直接返回搞笑文本，不给东西
             return $"【无发现】\n{item.ResultText}";
         }
         else
@@ -239,7 +247,7 @@ The crime mechanics must rely on institutional blind spots or twisted legal/soci
                     }
                 }
             }
-            // 防御性代码：虽然说是真线索，但如果数据为空
+            // 防御性代码
             return item.ResultText;
         }
     }
