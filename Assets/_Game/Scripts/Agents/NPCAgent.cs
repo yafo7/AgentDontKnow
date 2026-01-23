@@ -4,19 +4,15 @@ using System.Text;
 
 public class NPCAgent : MonoBehaviour
 {
-    [Header("Identity")]
     public NPCProfile Profile;
 
-    [Header("Runtime Memory")]
+    [Header("Runtime")]
     private List<string> chatHistory = new List<string>();
     private const int MaxHistoryLines = 6; 
 
-    [Header("Debug")]
-    [TextArea(5, 10)] public string LastPrompt;
-    [TextArea(5, 10)] public string LastResponse;
-
     void Start()
     {
+        // 只有当 Profile 存在 且 ID 不为空时，才允许注册
         if (Profile != null && !string.IsNullOrEmpty(Profile.ID))
         {
             if (GameplayManager.Instance != null)
@@ -24,117 +20,209 @@ public class NPCAgent : MonoBehaviour
         }
     }
 
-    public void Initialize(string name, SocialStratum stratum, string identity)
+    public void InitializeFromProfile(NPCProfile data)
     {
-        Profile = new NPCProfile();
-        Profile.Name = name;
-        Profile.SocialClass = stratum;
-        Profile.Identity = identity;
-        Profile.Tags = new List<string> { "测试员" };
-        Profile.SecretKnowledge = "无记忆";
+        Profile = data;
         Profile.DisclosureStage = 0;
+        Profile.SeenClueIDs = new List<string>();
+
+        // 初始化完成后，立即主动注册
+        if (GameplayManager.Instance != null && !string.IsNullOrEmpty(Profile.ID))
+        {
+            GameplayManager.Instance.RegisterAgent(this);
+        }
     }
 
-    string BuildHistoryText()
-    {
-        if (chatHistory.Count == 0) return "（暂无过往交谈）";
-        StringBuilder sb = new StringBuilder();
-        foreach (var line in chatHistory) sb.AppendLine(line);
-        return sb.ToString();
-    }
-
-    // --- 核心：听觉 (带记忆 + 锁状态判断) ---
+    // --- 核心：听觉 (对话) ---
     public void ListenToPlayer(string playerWords)
     {
-        int stage = Profile.DisclosureStage;
-        string historyContext = BuildHistoryText();
-        string moodInstruction = "";
+        // 1. 获取当前应该坚持的“剧本” (根据心防等级决定口供)
+        string currentStory = GetCurrentTestimony();
+
+        // 2. 构建不同性格的心态指令
+        string moodInstruction = GetMoodInstructionForChat(currentStory);
         
-        if (stage == 0) 
-        {
-            // [修复点] 只有当 RequiredClueID 不为空时，才执行证据锁逻辑
-            // 如果之前已经出示过证据把锁消了，这里就会自动变成"无锁状态"，允许闲聊
-            bool hasLock = !string.IsNullOrEmpty(Profile.RequiredClueID);
-
-            if (hasLock)
-            {
-                moodInstruction = "你现在极度警惕。你发誓除非看到【关键证物】，否则对任何敏感话题都装傻充楞。告诉玩家空口无凭。";
-            }
-            else
-            {
-                // 锁已解除（或者原本就没锁），进入正常的防备状态
-                moodInstruction = "你很戒备。如果玩家问历史，就否认。但如果玩家非常真诚或逻辑严密，你可能会动摇(动摇时句尾加 [UNLOCK])。";
-            }
-        }
-        else if (stage == 1) 
-        {
-            moodInstruction = "你开始犹豫了。不要全盘托出，而是暗示当年的惨状。如果玩家继续追问，你的防线可能崩溃(崩溃时句尾加 [UNLOCK])。";
-        }
-        else 
-        {
-            moodInstruction = $"你已经豁出去了。你的核心秘密是：【{Profile.SecretKnowledge}】。\n" +
-                              "不要像复读机一样重复秘密。就像个真人一样，回答玩家针对秘密的具体疑问，或者抒发感慨。";
-        }
-
         string narrativeContext = $@"
-【对话场景】：
-你({Profile.Name})正在与玩家对话。
+[对话场景]: 你({Profile.Name})作为案件嫌疑人正在警察局审讯室内接受侦探问询。
+[身份]: {Profile.Identity}
+[性格类型]: {Profile.Type} (0=直白, 1=沉稳, 2=狡猾)
+[当前心防等级]: {Profile.DisclosureStage}/2
 
-【短期记忆】：
-{historyContext}
+[你当前坚持的口供/剧本]:
+""{currentStory}""
 
-【你的当前心态】：
+[你的心态指令]:
 {moodInstruction}
 
-【最新事件】：
-玩家刚刚对你说：""{playerWords}""
+[短期记忆]:
+{BuildHistoryText()}
 
-【回复指令】：
-1. 优先保持对话的自然流畅性，结合记忆接话。
-2. 只有在符合心态且语境合适时，才推动剧情。
-3. 50字以内，口语化。
+[玩家说]: ""{playerWords}""
+
+[回复要求]:
+1. 50字以内，口语化。
+2. 必须围绕[当前坚持的口供]回答，不要偏离人设。
 ";
-
-        LastPrompt = narrativeContext;
         
+        // 发送给 AI
         DeepSeekService.Instance.SendRequest(ConstructSystemPrompt(), narrativeContext, (response) => {
+            string finalContent = response;
+            bool unlocked = false;
+
+            // --- 聊天破防逻辑判断 ---
+            // 只有 Helper (直白型) 允许通过纯聊天完全破防
+            // Stoic (沉稳型) 只允许 0->1 通过聊天破防
+            // Deceptive (狡猾型) 聊天永远无法破防
+            if (response.Contains("[UNLOCK]"))
+            {
+                if (Profile.Type == NPCPersonalityType.Helper) unlocked = true;
+                if (Profile.Type == NPCPersonalityType.Stoic && Profile.DisclosureStage == 0) unlocked = true;
+                
+                finalContent = finalContent.Replace("[UNLOCK]", "").Trim();
+            }
+
             RecordDialogue("玩家", playerWords);
-            OnSpeakComplete(response);
+            RecordDialogue(Profile.Name, finalContent);
+
+            // 执行升级
+            if (unlocked)
+            {
+                TryUpgradeStage();
+                Debug.Log($"<color=yellow>【系统】{Profile.Name} 通过对话突破心防！当前: {Profile.DisclosureStage}</color>");
+            }
+
+            string color = GetColorByStage(Profile.DisclosureStage);
+            if(GameUIManager.Instance) GameUIManager.Instance.AddLog($"[{Profile.Name}]: {finalContent}", color);
         });
     }
 
-    string ConstructSystemPrompt()
-    {
-        return $@"你是一个沉浸式RPG中的NPC。姓名：{Profile.Name}，身份：{Profile.Identity}。请像真人一样互动。";
-    }
-
-    // --- 视觉：接收物品 (带记忆 + 锁消除逻辑) ---
+    // --- 核心：视觉 (接收证据) ---
     public void ReceiveClue(ClueData clue)
     {
-        // [修复点] 必须是当前的锁，且锁必须存在
-        bool isKeyItem = (clue.ID == Profile.RequiredClueID) && !string.IsNullOrEmpty(Profile.RequiredClueID);
-        string reactionContext = "";
-
-        if (isKeyItem)
+        if (Profile.SeenClueIDs.Contains(clue.ID))
         {
-            reactionContext = $@"
-【突发事件】：玩家向你出示了关键证物【{clue.Name}】({clue.Description})。
-这正是你的软肋。你彻底崩溃了。
-请表现出极大的震惊，并承认一切。**必须**在句尾加 [UNLOCK]。";
+            string msg = Profile.Type == NPCPersonalityType.Deceptive ? "“啧，又是这个？没用的。”" : "“长官，这个我已经解释过了。”";
+            GameUIManager.Instance.AddLog($"[{Profile.Name}]: {msg}", "#AAAAAA");
+            return;
+        }
+
+        Profile.SeenClueIDs.Add(clue.ID);
+        int oldStage = Profile.DisclosureStage;
+        bool isHit = false;
+
+        // --- 核心逻辑：钥匙匹配系统 (Key & Lock) ---
+        
+        // 1. Helper (直白型): 只要是线索就有效
+        if (Profile.Type == NPCPersonalityType.Helper)
+        {
+            if (clue.Tier >= ClueTier.Low) isHit = true;
+        }
+        // 2. Stoic (沉稳型): 
+        //    0->1: 任意 Low/High 均可
+        //    1->2: 必须是 RequiredClue_L2 (硬锁)
+        else if (Profile.Type == NPCPersonalityType.Stoic)
+        {
+            if (oldStage == 0 && clue.Tier >= ClueTier.Low) isHit = true;
+            else if (oldStage == 1 && clue.ID == Profile.RequiredClue_L2) isHit = true;
+        }
+        // 3. Deceptive (狡猾型): 全程硬锁
+        //    0->1: 必须是 RequiredClue_L1
+        //    1->2: 必须是 RequiredClue_L2
+        else if (Profile.Type == NPCPersonalityType.Deceptive)
+        {
+            if (oldStage == 0 && clue.ID == Profile.RequiredClue_L1) isHit = true;
+            else if (oldStage == 1 && clue.ID == Profile.RequiredClue_L2) isHit = true;
+        }
+
+        // 执行升级
+        if (isHit) TryUpgradeStage();
+        
+        // 构建 AI 反应
+        string reactionContext = BuildClueReactionContext(clue, oldStage, Profile.DisclosureStage, isHit);
+
+        DeepSeekService.Instance.SendRequest(ConstructSystemPrompt(), reactionContext, (response) => {
+            RecordDialogue("玩家", $"*(出示: {clue.Name})*");
+            RecordDialogue(Profile.Name, response);
+
+            string color = GetColorByStage(Profile.DisclosureStage);
+            if(GameUIManager.Instance) GameUIManager.Instance.AddLog($"[{Profile.Name}]: {response}", color);
+        });
+    }
+
+    // --- 辅助：升级处理 ---
+    void TryUpgradeStage()
+    {
+        if (Profile.DisclosureStage < 2)
+        {
+            Profile.DisclosureStage++;
+            // 可以在这里播放音效或特效
+        }
+    }
+
+    // --- 辅助：获取当前生效的口供 ---
+    string GetCurrentTestimony()
+    {
+        if (Profile.DisclosureStage == 0) return "（无关紧要的闲聊，否认与案件有关，或者在这个时间点在做别的事）";
+        if (Profile.DisclosureStage == 1) return string.IsNullOrEmpty(Profile.Testimony_L1) ? "（沉默）" : Profile.Testimony_L1;
+        if (Profile.DisclosureStage == 2) return string.IsNullOrEmpty(Profile.Testimony_L2) ? "（沉默）" : Profile.Testimony_L2;
+        return "";
+    }
+
+    // --- 辅助：根据性格和阶段获取心态指令 ---
+    string GetMoodInstructionForChat(string currentStory)
+    {
+        int stage = Profile.DisclosureStage;
+        
+        switch (Profile.Type)
+        {
+            case NPCPersonalityType.Helper: // 直白
+                if (stage == 2) return "你已经信任玩家。请诚实地复述你的[口供]，并表现出配合。";
+                return "你有点紧张，但本性诚实。如果玩家问得紧，你可以透露一些信息（句尾加 [UNLOCK]）。";
+
+            case NPCPersonalityType.Stoic: // 沉稳
+                if (stage == 0) return "你非常冷静。除非玩家说得非常有道理，否则保持沉默。如果被说服进入下一阶段，句尾加 [UNLOCK]。";
+                if (stage == 1) return "你已经承认了一部分，但对于核心秘密（Testimony_L2）必须守口如瓶。**绝对不要**通过对话透露第二版口供，告诉玩家'除非你有更硬的证据'。";
+                return "你已经全盘托出。保持冷静，复述你的真实口供。";
+
+            case NPCPersonalityType.Deceptive: // 狡猾
+                if (stage == 0) return "你是个骗子。用圆滑的语言搪塞玩家，**绝对不要**承认任何事。";
+                if (stage == 1) return "你被逼无奈说出了第一版口供（Testimony_L1），但那依然是谎言。坚持这个谎言，不要松口。";
+                return "你被核心证据击溃了，不得不说出第二版口供（Testimony_L2）。**注意**：虽然这是你的'最终口供'，但对于你这种人来说，这依然是一个编造得更完美的谎言（高阶谎言）。请表现得像是'终于说出了真话'的样子来欺骗玩家。";
+        }
+        return "";
+    }
+
+    string BuildClueReactionContext(ClueData clue, int oldStage, int newStage, bool isHit)
+    {
+        string baseInfo = $"玩家出示了【{clue.Name}】(Tier:{clue.Tier})。\n描述：{clue.Description}\n";
+        
+        if (isHit && newStage > oldStage)
+        {
+            // 成功破防
+            string nextStory = GetCurrentTestimony();
+            if (newStage == 2)
+            {
+                if (Profile.Type == NPCPersonalityType.Deceptive)
+                    return baseInfo + $"你彻底慌了！这个证据直接戳穿了你的谎言。你必须抛出你的备用剧本（Testimony_L2）来圆场。\n新口供内容：{nextStory}\n表现：惊恐、冷汗直流，然后假装坦白。";
+                else
+                    return baseInfo + $"证据确凿！你叹了口气，放弃抵抗。请说出真相（Testimony_L2）。\n新口供内容：{nextStory}\n表现：如释重负或懊悔。";
+            }
+            else // Stage 1
+            {
+                 return baseInfo + $"这个证据让你动摇了。你决定透露一点东西（Testimony_L1）。\n新口供内容：{nextStory}\n表现：犹豫、吞吞吐吐。";
+            }
         }
         else
         {
-            // 如果给的是无关物品，或者**已经解锁过的物品**
-            reactionContext = $@"
-【突发事件】：玩家向你出示了【{clue.Name}】。
-但这东西对你来说毫无意义，或者你之前已经看过了。
-请表现出困惑或不耐烦，问玩家这是什么意思。";
-        }
+            // 无效打击 (或已被锁住)
+            if (Profile.Type == NPCPersonalityType.Stoic && oldStage == 1)
+                return baseInfo + "这个证据还不够分量。你心里藏着更大的秘密，除非有决定性的证据（Tier 2/3），否则你不会开口。请冷淡地回绝玩家。";
+            
+            if (Profile.Type == NPCPersonalityType.Deceptive)
+                return baseInfo + "这对你来说不痛不痒。请用狡猾的语言嘲讽玩家，或者编个借口糊弄过去。";
 
-        DeepSeekService.Instance.SendRequest(ConstructSystemPrompt(), reactionContext, (response) => {
-            RecordDialogue("玩家", $"*(出示了 {clue.Name})*");
-            OnSpeakComplete(response);
-        });
+            return baseInfo + "你看了看这个东西，觉得说明不了什么问题。表现出困惑。";
+        }
     }
 
     void RecordDialogue(string speaker, string content)
@@ -143,58 +231,22 @@ public class NPCAgent : MonoBehaviour
         if (chatHistory.Count > MaxHistoryLines) chatHistory.RemoveAt(0);
     }
 
-    // --- 回调：处理回复 ---
-    void OnSpeakComplete(string response)
+    string ConstructSystemPrompt()
     {
-        string finalContent = response;
-        bool unlocked = false;
-
-        if (response.Contains("[UNLOCK]"))
-        {
-            unlocked = true;
-            finalContent = finalContent.Replace("**[UNLOCK]**", "").Replace("[UNLOCK]", "").Trim();
-        }
-
-        RecordDialogue(Profile.Name, finalContent);
-        LastResponse = finalContent;
-
-        // --- 核心修改：升级并销毁锁 ---
-        if (unlocked && Profile.DisclosureStage < 2)
-        {
-            Profile.DisclosureStage++;
-            Debug.Log($"<color=yellow>【系统】{Profile.Name} 防线突破！当前阶段: {Profile.DisclosureStage}</color>");
-
-            // [新增] 只要突破了一次，就把当前的锁销毁！
-            // 这样下次玩家再对话，或者进入下一阶段，就不会再卡这个证据了
-            if (!string.IsNullOrEmpty(Profile.RequiredClueID))
-            {
-                Profile.RequiredClueID = ""; // 移除锁
-                Debug.Log($"<color=green>【系统】{Profile.Name} 的心防已解除，不再需要证物。</color>");
-            }
-        }
-
-        // 任务与道具结算
-        if (Profile.DisclosureStage == 2)
-        {
-            if (WorldSimSystem.Instance != null)
-            {
-                WorldSimSystem.Instance.ReportMissionSuccess(Profile.ID);
-                if (Profile.HeldClue != null)
-                {
-                    bool alreadyHas = WorldSimSystem.Instance.CurrentData.Player.Inventory.Exists(c => c.ID == Profile.HeldClue.ID);
-                    if (!alreadyHas) WorldSimSystem.Instance.CollectClue(Profile.HeldClue);
-                }
-            }
-        }
-
-        if (GameUIManager.Instance != null)
-        {
-            string color = "#00FFFF";
-            if (Profile.DisclosureStage == 1) color = "#FFA500";
-            if (Profile.DisclosureStage == 2) color = "#FF4500";
-            GameUIManager.Instance.AddLog($"[{Profile.Name}]: {finalContent}", color);
-        }
+        return $"你是一个RPG游戏中的NPC。姓名:{Profile.Name}，身份:{Profile.Identity}。请根据你的性格设定({Profile.Type})进行回应。";
     }
 
-    public void Think(WorldState objectiveWorld) { }
+    string BuildHistoryText()
+    {
+        StringBuilder sb = new StringBuilder();
+        foreach (var line in chatHistory) sb.AppendLine(line);
+        return sb.ToString();
+    }
+    
+    string GetColorByStage(int stage)
+    {
+        if (stage == 0) return "#00FFFF"; // 蓝
+        if (stage == 1) return "#FFA500"; // 橙
+        return "#FF4500"; // 红
+    }
 }

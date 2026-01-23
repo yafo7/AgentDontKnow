@@ -20,21 +20,35 @@ public class GameUIManager : MonoBehaviour
     public GameObject Layer_Mode_Interrogate; 
     public GameObject Layer_Mode_Deduce;      
 
-    [Header("=== 3. 全局悬浮 UI ===")]
+    [Header("=== 3. 问询模式专用控制器 ===")]
+    public InterrogationLayerController InterrogationController; 
+
+    [Header("=== 4. 时间系统 ===")]
+    public int MaxAP = 2;               
+    public TMP_Text Text_DayCount;      
+    public TMP_Text Text_APCount;       
+    public GameObject Panel_DayTransition; 
+    public TMP_Text Text_TransitionDay;    
+    
+    [Header("=== 5. Home 入口按钮 ===")]
+    public Button Btn_Open_Search;
+    public Button Btn_Open_Interrogate;
+    public Button Btn_Open_Deduce;
+    
+    // 结局按钮引用
+    public Button Btn_StartEnding; 
+
+    [Header("=== 6. 全局悬浮 UI ===")]
     public InventoryDrawer InventoryDrawerController; 
 
-    [Header("=== 4. 按钮绑定 ===")]
-    public Button Btn_StartMission; // 位于 2_State_CaseFile 中的开始按钮
+    [Header("=== 7. 其他按钮绑定 ===")]
+    public Button Btn_StartMission; 
 
-    // [删除] 原来的 Btn_Entry_Search 等按钮引用已移除
-    // 因为现在由 HomeController 接管了
-    
-    // 返回按钮依然保留，因为它们位于各个子 Layer 中，属于全局管理的范畴
     public Button Btn_Back_Search;
-    public Button Btn_Back_Talk;
-    public Button Btn_Back_Think;
+    public Button Btn_Back_Talk; 
+    public Button Btn_Back_Think; 
 
-    [Header("=== 5. 核心组件 ===")]
+    [Header("=== 8. 核心组件 ===")]
     public Transform LogContent;
     public GameObject TextPrefab;
     public ScrollRect LogScrollView;
@@ -47,52 +61,43 @@ public class GameUIManager : MonoBehaviour
     
     public TMP_InputField PlayerInput;
     public Button SubmitChatBtn;     
-    public Button ExecuteSynthesisBtn; 
 
     [Header("Briefing Specifics")]
     public BriefingController BriefingController; 
 
-    [Header("Dashboard")]
-    public TMP_Text MissionTitleText;
-    public TMP_Text MissionDescText;
+    [Header("Dashboard (用于显示NPC状态)")]
+    // 拖入 Dashboard 里的 Title 文本 (显示身份+心理)
+    public TMP_Text MissionTitleText; 
+    // 拖入 Dashboard 里的 Desc 文本 (显示证词)
+    public TMP_Text MissionDescText;  
 
     // --- 内部状态 ---
     public enum HubState { Home, Search, Interrogate, Deduce }
     public HubState CurrentState = HubState.Home;
 
-    private List<ClueData> selectedClues = new List<ClueData>();
-    private Dictionary<string, GameObject> cardMap = new Dictionary<string, GameObject>();
-
-    // Agent 吐槽仍然保留，用于 ClueCard 点击时的反馈
-    private string[] agentSillyComments = new string[] {
-        "“哇！这个看起来...完全不能吃呢。”",
-        "“已记录。数据分类：‘人类的奇怪收藏’。”",
-        "“根据我的计算，这个物品的致死率是 0.001%。如果你把它吞下去的话。”",
-        "“长官，您确定这也是证据吗？它看起来只是个垃圾。”"
-    };
+    private int _currentDay = 1;
+    private int _currentAP = 2;
 
     void Awake()
     {
         Instance = this;
 
-        // 1. 流程开始按钮
         if (Btn_StartMission) 
         {
             Btn_StartMission.onClick.AddListener(StartGameFlow);
             Btn_StartMission.interactable = false; 
         }
 
-        // [删除] 移除了 Btn_Entry_xxx 的绑定代码
-        // 现在这些绑定逻辑在 HomeController.Start() 里
-
-        // 2. 返回按钮
         if (Btn_Back_Search) Btn_Back_Search.onClick.AddListener(BackToHub);
         if (Btn_Back_Talk)   Btn_Back_Talk.onClick.AddListener(BackToHub);
         if (Btn_Back_Think)  Btn_Back_Think.onClick.AddListener(BackToHub);
 
-        // 3. 功能按钮
+        // 自动绑定入口按钮 (含防抖)
+        if (Btn_Open_Search)      Btn_Open_Search.onClick.AddListener(() => EnterSpecificMode(HubState.Search));
+        if (Btn_Open_Interrogate) Btn_Open_Interrogate.onClick.AddListener(() => EnterSpecificMode(HubState.Interrogate));
+        if (Btn_Open_Deduce)      Btn_Open_Deduce.onClick.AddListener(() => EnterSpecificMode(HubState.Deduce));
+
         if (SubmitChatBtn) SubmitChatBtn.onClick.AddListener(OnSubmitChat);
-        if (ExecuteSynthesisBtn) ExecuteSynthesisBtn.onClick.AddListener(OnExecuteSynthesis);
     }
 
     void Start()
@@ -101,7 +106,8 @@ public class GameUIManager : MonoBehaviour
         if (Panel_Briefing) Panel_Briefing.SetActive(false);
         if (Panel_MainHub) Panel_MainHub.SetActive(false);
         if (Panel_Ending) Panel_Ending.SetActive(false);
-        
+        if (Panel_DayTransition) Panel_DayTransition.SetActive(false);
+
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
 
         if (WorldManagerAgent.Instance != null)
@@ -126,8 +132,7 @@ public class GameUIManager : MonoBehaviour
     void OnWorldReady(string title, string storyBackground)
     {
         if (BriefingController) BriefingController.StartBriefingSequence(title, storyBackground);
-        UpdateMissionDisplay(title, storyBackground);
-
+        
         if (Panel_StartMenu) Panel_StartMenu.SetActive(false);
         if (Panel_Briefing) Panel_Briefing.SetActive(true);
 
@@ -141,23 +146,26 @@ public class GameUIManager : MonoBehaviour
 
     // --- 流程控制 ---
 
-    public void ShowBriefing()
-    {
-        if(Panel_Briefing) Panel_Briefing.SetActive(true);
-        if(Panel_MainHub) Panel_MainHub.SetActive(false);
-        if(Panel_Ending) Panel_Ending.SetActive(false);
-    }
-
     public void StartGameFlow()
     {
         if(Panel_Briefing) Panel_Briefing.SetActive(false);
         if(Panel_MainHub) Panel_MainHub.SetActive(true);
         
-        BackToHub();
+        _currentDay = 1;
+        _currentAP = MaxAP;
+        
+        BackToHub(); 
+        RefreshHomeState(); 
     }
 
     public void BackToHub()
     {
+        if (CurrentState == HubState.Deduce && _currentAP <= 0)
+        {
+            StartCoroutine(Routine_NextDay());
+            return; 
+        }
+
         CurrentState = HubState.Home;
 
         if(Layer_Hub_Home) Layer_Hub_Home.SetActive(true);
@@ -167,18 +175,47 @@ public class GameUIManager : MonoBehaviour
         if(Layer_Mode_Deduce) Layer_Mode_Deduce.SetActive(false);
 
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
-        ClearSelection();
+
+        RefreshHomeState();
+    }
+
+    void RefreshHomeState()
+    {
+        if (Text_DayCount) Text_DayCount.text = $"Day {_currentDay}";
+        if (Text_APCount)  Text_APCount.text = $"行动点数: {_currentAP} / {MaxAP}";
+
+        bool canAct = _currentAP > 0;
         
-        // 可以在这里调用 HomeController 更新状态，例如:
-        // Layer_Hub_Home.GetComponent<HomeController>().AgentSay("欢迎回来，长官。");
+        if(Btn_Open_Search) Btn_Open_Search.interactable = canAct;
+        if(Btn_Open_Interrogate) Btn_Open_Interrogate.interactable = canAct;
+        if(Btn_Open_Deduce) Btn_Open_Deduce.interactable = true;
+
+        if (Btn_StartEnding)
+        {
+            Btn_StartEnding.gameObject.SetActive(_currentDay >= 4);
+        }
     }
 
     public void EnterSpecificMode(HubState mode)
     {
+        if (CurrentState == mode) return;
+
+        if (mode == HubState.Search || mode == HubState.Interrogate)
+        {
+            if (_currentAP > 0)
+            {
+                _currentAP--; 
+            }
+            else
+            {
+                Debug.LogWarning("行动点不足，无法行动！");
+                return; 
+            }
+        }
+
         CurrentState = mode;
 
         if(Layer_Hub_Home) Layer_Hub_Home.SetActive(false);
-
         if(Layer_Mode_Search) Layer_Mode_Search.SetActive(false);
         if(Layer_Mode_Interrogate) Layer_Mode_Interrogate.SetActive(false);
         if(Layer_Mode_Deduce) Layer_Mode_Deduce.SetActive(false);
@@ -191,23 +228,114 @@ public class GameUIManager : MonoBehaviour
                 break;
 
             case HubState.Interrogate:
-                if(Layer_Mode_Interrogate) Layer_Mode_Interrogate.SetActive(true);
+                if(Layer_Mode_Interrogate) 
+                {
+                    Layer_Mode_Interrogate.SetActive(true);
+                    if(InterrogationController) InterrogationController.ShowSelectionPanel();
+                }
                 AddLog("【系统】加密通讯线路已建立。", "#00FFFF");
                 break;
 
             case HubState.Deduce:
-                if(Layer_Mode_Deduce) Layer_Mode_Deduce.SetActive(true);
+                if(Layer_Mode_Deduce) 
+                {
+                    Layer_Mode_Deduce.SetActive(true);
+                    var controller = Layer_Mode_Deduce.GetComponent<DeductionPanelController>();
+                    if (controller) controller.OpenPanel();
+                }
                 AddLog("【系统】思维逻辑模块启动。", "#00FF00");
                 break;
         }
 
         if(InventoryDrawerController) InventoryDrawerController.ForceClose();
+        
+        if (Text_APCount) Text_APCount.text = $"行动点数: {_currentAP} / {MaxAP}";
     }
 
-    // --- 辅助方法 (保持不变) ---
+    IEnumerator Routine_NextDay()
+    {
+        if (Panel_DayTransition) 
+        {
+            Panel_DayTransition.SetActive(true);
+            if(Text_TransitionDay) Text_TransitionDay.text = $"Day {_currentDay + 1}";
+        }
+
+        _currentDay++;
+        _currentAP = MaxAP;
+
+        yield return new WaitForSeconds(2.0f);
+
+        if (Panel_DayTransition) Panel_DayTransition.SetActive(false);
+        
+        CurrentState = HubState.Home;
+        if(Layer_Hub_Home) Layer_Hub_Home.SetActive(true);
+        if(Layer_Mode_Deduce) Layer_Mode_Deduce.SetActive(false); 
+        
+        RefreshHomeState(); 
+        
+        AddLog($"【系统】日期变更。当前为 Day {_currentDay}。", "#FFFF00");
+    }
+
+    // ========================================================================
+    // [核心修改] Dashboard 更新逻辑
+    // ========================================================================
+    
+    // 【新增】供外部调用的实时刷新接口
+    // 你可以在 NPCAgent.cs 或 GameplayManager.cs 中调用它来实时刷新 UI
+    public void RefreshCurrentTargetDashboard()
+    {
+        if (GameplayManager.Instance != null && GameplayManager.Instance.CurrentTarget != null)
+        {
+            UpdateNPCDashboard(GameplayManager.Instance.CurrentTarget.Profile.ID);
+        }
+    }
+
+    public void UpdateNPCDashboard(string npcID)
+    {
+        if (WorldSimSystem.Instance == null) return;
+
+        // 1. 查找 NPC 数据
+        var npcData = WorldSimSystem.Instance.CurrentData.World.ActiveNPCs.Find(x => x.ID == npcID);
+        
+        if (npcData == null)
+        {
+            Debug.LogError($"找不到 ID 为 {npcID} 的 NPC 数据");
+            return;
+        }
+
+        // 2. 更新 TMP 1 (Title): 身份信息 + 心理状态
+        if (MissionTitleText)
+        {
+            string psychState = "平稳"; 
+            if (npcData.DisclosureStage == 1) psychState = "警惕"; 
+            else if (npcData.DisclosureStage >= 2) psychState = "动摇 / 破防";
+
+            MissionTitleText.text = $"<color=black>身份: {npcData.Identity}\n心理状态: {psychState}</color>";
+        }
+
+        // 3. 更新 TMP 2 (Desc): 证词 (L1 或 L2)，全黑色
+        if (MissionDescText)
+        {
+            string testimonyContent = "（暂无有效供词）";
+
+            // 优先显示高级证词 L2
+            if (npcData.DisclosureStage >= 2 && !string.IsNullOrEmpty(npcData.Testimony_L2))
+            {
+                testimonyContent = $"【核心证词】\n{npcData.Testimony_L2}";
+            }
+            // 其次显示初级证词 L1
+            else if (npcData.DisclosureStage >= 1 && !string.IsNullOrEmpty(npcData.Testimony_L1))
+            {
+                testimonyContent = $"【初步供词】\n{npcData.Testimony_L1}";
+            }
+
+            MissionDescText.text = $"<color=black>{testimonyContent}</color>";
+        }
+    }
+
+    // --- 辅助方法 ---
     public void OnClueCardClicked(ClueData clue)
     {
-        // 只有在非 Home 模式下才处理点击（Home 模式下点击可能是为了看大图，后续可扩展）
         switch (CurrentState)
         {
             case HubState.Search:
@@ -216,16 +344,15 @@ public class GameUIManager : MonoBehaviour
                 break;
             case HubState.Interrogate:
                 if (GameplayManager.Instance.CurrentTarget != null)
+                {
                     GameplayManager.Instance.PresentClueToCurrentTarget(clue);
+                    
+                    // 【核心】出示证物后，立即尝试刷新 Dashboard，以便实时显示心理状态变化
+                    RefreshCurrentTargetDashboard();
+                }
                 break;
             case HubState.Deduce:
-                if (selectedClues.Contains(clue)) {
-                    selectedClues.Remove(clue);
-                    UpdateCardOverlay(clue.ID, false);
-                } else {
-                    selectedClues.Add(clue);
-                    UpdateCardOverlay(clue.ID, true);
-                }
+                AddLog($"[提示] 请将 {clue.Name} 拖入推理槽位。", "#CCCCCC");
                 break;
         }
     }
@@ -234,35 +361,16 @@ public class GameUIManager : MonoBehaviour
     {
         if (InventoryRoot == null || ClueCardPrefab == null) return;
         foreach (Transform child in InventoryRoot) Destroy(child.gameObject);
-        cardMap.Clear();
+        
         foreach (var clue in inventory)
         {
             GameObject card = Instantiate(ClueCardPrefab, InventoryRoot);
-            cardMap[clue.ID] = card;
             TMP_Text text = card.GetComponentInChildren<TMP_Text>();
             if (text) text.text = clue.Name;
-            UpdateCardOverlay(clue.ID, false);
+            
             Button btn = card.GetComponent<Button>();
             if (btn) { var c = clue; btn.onClick.AddListener(() => OnClueCardClicked(c)); }
         }
-    }
-
-    void UpdateCardOverlay(string clueID, bool isSelected)
-    {
-        if (cardMap.ContainsKey(clueID)) {
-            Transform overlay = cardMap[clueID].transform.Find("SelectionOverlay");
-            if (overlay) overlay.gameObject.SetActive(isSelected);
-        }
-    }
-
-    void OnExecuteSynthesis()
-    {
-        if (selectedClues.Count < 2) {
-            AddLog("【提示】至少需要选择 2 条线索。", "#FF0000");
-            return;
-        }
-        AssistantAgent.Instance.SynthesizeClues(new List<ClueData>(selectedClues));
-        ClearSelection();
     }
 
     void OnSubmitChat()
@@ -270,24 +378,34 @@ public class GameUIManager : MonoBehaviour
         string content = PlayerInput.text;
         if (string.IsNullOrWhiteSpace(content)) return;
         GameplayManager.Instance.HandlePlayerInput(content);
+        
+        // 【核心】发送聊天后，也尝试刷新 Dashboard (万一对话导致了状态变更)
+        RefreshCurrentTargetDashboard();
+        
         PlayerInput.text = "";
         PlayerInput.ActivateInputField();
     }
-
-    void ClearSelection()
-    {
-        selectedClues.Clear();
-        foreach (var kvp in cardMap) UpdateCardOverlay(kvp.Key, false);
-    }
     
+    // 生成 NPC 按钮
     public void GenerateContactButtons(List<NPCProfile> npcs) {
         foreach (Transform child in ContactListRoot) Destroy(child.gameObject);
         foreach (var npc in npcs) {
+            if (string.IsNullOrEmpty(npc.ID)) continue;
+
             GameObject btnObj = Instantiate(ContactButtonPrefab, ContactListRoot);
             TMP_Text btnText = btnObj.GetComponentInChildren<TMP_Text>();
-            if (btnText) btnText.text = $"{npc.Name}\n<size=70%>{npc.Identity}</size>";
+            if (btnText) btnText.text = npc.Name; 
+            
             Button btn = btnObj.GetComponent<Button>();
-            if (btn) { string id = npc.ID; btn.onClick.AddListener(() => GameplayManager.Instance.SwitchConnection(id)); }
+            if (btn) { 
+                string id = npc.ID; 
+                btn.onClick.AddListener(() => {
+                    GameplayManager.Instance.SwitchConnection(id);
+                    // 刷新 Dashboard
+                    UpdateNPCDashboard(id);
+                    if(InterrogationController) InterrogationController.EnterInterrogationRoom();
+                }); 
+            }
         }
     }
 
@@ -298,16 +416,14 @@ public class GameUIManager : MonoBehaviour
         StartCoroutine(AutoScroll());
     }
 
-    IEnumerator AutoScroll() {
+    IEnumerator AutoScroll()
+    {
         yield return new WaitForEndOfFrame();
-        LayoutRebuilder.ForceRebuildLayoutImmediate(LogContent.GetComponent<RectTransform>());
+        if(LogContent) LayoutRebuilder.ForceRebuildLayoutImmediate(LogContent.GetComponent<RectTransform>());
         yield return new WaitForEndOfFrame();
-        LogScrollView.velocity = Vector2.zero;
-        LogScrollView.verticalNormalizedPosition = 0f;
-    }
-
-    public void UpdateMissionDisplay(string title, string desc) {
-        if (MissionTitleText) MissionTitleText.text = $"【当前任务】\n{title}";
-        if (MissionDescText) MissionDescText.text = desc;
+        if(LogScrollView) {
+            LogScrollView.velocity = Vector2.zero;
+            LogScrollView.verticalNormalizedPosition = 0f;
+        }
     }
 }

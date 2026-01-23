@@ -6,9 +6,59 @@ using UnityEngine;
 // 作用: 定义 AI 生成内容的数据结构 (DTO) 和交互信号
 // ==========================================
 
+// --- [核心] NPC 性格类型枚举 ---
+public enum NPCPersonalityType
+{
+    Helper = 0,    // 简单/直白
+    Stoic = 1,     // 沉稳
+    Deceptive = 2  // 狡猾
+}
+
+// --- [新增] 推理合成规则 (The Blueprint) ---
+// 这是 AI 在生成阶段预设好的“正确公式”，用于 DeduceManager 本地查表
+[System.Serializable]
+public class DeductionRule
+{
+    // 输入条件 (例如 ["Clue_Raincoat", "Clue_Mud"])
+    public List<string> InputIDs; 
+    
+    // 输出结果类型 ("Motive" 或 "Action")
+    public string ResultType; 
+    
+    // 输出的结论文本 (标准答案)
+    public string ResultText;
+    
+    // 生成的合成线索 ID (例如 "Syn_Motive_NPC2") -> 对应结局 Q3 的答案
+    public string ResultID;
+
+    // 指向哪个 NPC (用于辅助判断)
+    public string TargetNPC_ID;
+}
+
+// --- [新增] 案件真相数据 (The Absolute Truth) ---
+// 用于结局阶段 (EndingPanel) 的 5 题判分
+[System.Serializable]
+public class CaseTruthData
+{
+    // Q5: 真凶是谁
+    public string TrueKillerID; 
+    
+    // Q1: 正确的行为时间线 (顺序：[NPC_A行为, NPC_B行为, NPC_C行为])
+    public List<string> TrueSequence; 
+    
+    // Q2: 哪份口供是谎言 (Testimony ID)
+    public string LieTestimonyID; 
+    
+    // Q3: 唯一成立的杀人动机 (Synthetic Clue ID)
+    public string KillerMotiveID; 
+    
+    // Q4: 铁证/核心线索 (Core Clue ID)
+    public string IroncladProofID; 
+}
+
 // --- 1. 世界管理者数据 (The Script) ---
 
-// 章节上下文 (剧本)
+// 章节上下文
 [System.Serializable]
 public class StoryChapterContext
 {
@@ -17,11 +67,11 @@ public class StoryChapterContext
 
     [Header("Surface Layer (明线)")]
     public string SurfaceTitle;
-    [TextArea] public string SurfaceBackground; // 建议加 TextArea 方便 Inspector 查看
+    [TextArea] public string SurfaceBackground; 
     
     [Header("Shadow Layer (暗线)")]
     public string HiddenTruth;
-    public string KeyEvidenceID;
+    public string CoreTrickDescription; 
     
     [Header("Atmosphere")]
     public string WorldAmbience;
@@ -36,46 +86,52 @@ public class MissionPacket
     public string Title;
     [TextArea] public string Description;
     public string RequiredAction; 
-    public string RelatedTruthClue;
     public bool IsCompleted;
 }
 
-// [新增] 搜证交互单项 (按钮)
+// 搜证交互单项
 [System.Serializable]
 public class SceneItem
 {
-    public string Name;        // 按钮上显示的文字 (例如 "办公桌", "奇怪的玩偶")
-    [TextArea] public string ResultText;  // 点击后的反馈文本 (例如 "你发现了...", "什么都没有")
-    public bool IsTrap;        // 是否是干扰项 (True = 无厘头/无线索, False = 有线索)
-    public ClueData LootClue;  // 掉落的线索 (引用 WorldSchema 里的 ClueData)
+    public string Name;        // 按钮文字
+    [TextArea] public string ResultText;  // 反馈文本
+    public bool IsTrap;        // 是否是干扰项
+    public ClueData LootClue;  // 掉落的线索
 }
 
-// [新增] 犯罪现场数据包 (环境 + 选项)
+// 犯罪现场数据包
 [System.Serializable]
 public class SceneSearchData
 {
-    [TextArea] public string Description; // 场景的环境描写
-    public List<SceneItem> Interactables; // 交互选项列表 (必须是4个)
+    public string SceneID;     
+    public string SceneTitle;  
+    [TextArea] public string Description; 
+    public List<SceneItem> Interactables; 
 }
 
 // [核心] 世界生成整合包 (World Generation Package)
-// 用于一次性接收 AI 返回的 JSON
 [System.Serializable]
 public class WorldGenerationPackage
 {
-    // 1. 章节剧本
     public StoryChapterContext chapter_context;
     
-    // 2. AI 生成的新 NPC 列表 (引用 WorldSchema 里的 NPCProfile)
+    // 生成的 NPC 列表
     public List<NPCProfile> new_npcs; 
     
-    // 3. AI 设计的任务链
+    // 任务链
     public List<MissionPacket> mission_chain;
 
-    // 4. [新增] AI 构建的犯罪现场
-    public SceneSearchData crime_scene;
+    // 犯罪现场列表
+    public List<SceneSearchData> crime_scenes; 
+
+    // [新增] 预设的推理蓝图 (配方表)
+    public List<DeductionRule> deduction_rules;
+
+    // [新增] 结局判定的真相数据
+    public CaseTruthData case_truth;
 }
 
+// --- 辅助类 ---
 [System.Serializable]
 public class TruthEvaluationResult
 {
@@ -86,7 +142,6 @@ public class TruthEvaluationResult
 }
 
 // --- 2. 玩家接口数据 (The Interface) ---
-
 public enum PlayerIntentType { Chat, Move, Investigate, SubmitTheory, SystemCommand }
 
 [System.Serializable]
@@ -107,7 +162,6 @@ public class InvestigationReport
 }
 
 // --- 3. NPC 认知数据 (The Mind) ---
-
 [System.Serializable]
 public class NPCMemoryFragment
 {
@@ -119,7 +173,6 @@ public class NPCMemoryFragment
 }
 
 // --- 4. 世界演化数据 (The Consequence) ---
-
 [System.Serializable]
 public class WorldEventTrigger
 {
@@ -127,5 +180,5 @@ public class WorldEventTrigger
     public string Description;
     public int SecurityImpact;
     public int EnergyImpact;
-    public MediaNarrative GeneratedNews; // 引用 WorldSchema 里的类
+    public MediaNarrative GeneratedNews; 
 }

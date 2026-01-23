@@ -67,8 +67,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Button
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 537e9df0b4294e146b6917e918e811dd, type: 2}
-  m_sharedMaterial: {fileID: -3758101026234668355, guid: 537e9df0b4294e146b6917e918e811dd, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: a84ee12a251d06343ba83e38f9450aaf, type: 2}
+  m_sharedMaterial: {fileID: 4098590230342352619, guid: a84ee12a251d06343ba83e38f9450aaf, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -192,7 +192,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0, g: 1, b: 0.5478065, a: 1}
+  m_Color: {r: 1, g: 0.95686275, b: 0.6901961, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1

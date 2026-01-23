@@ -1,14 +1,28 @@
 using UnityEngine;
+using System.Collections;
 using System.Collections.Generic;
-using System.Linq; // 需要 Linq 来处理列表
 
 public class AssistantAgent : MonoBehaviour
 {
     public static AssistantAgent Instance;
 
     [Header("Identity")]
-    public string AgentName = "逻辑分析终端 V1.0";
-    [TextArea] public string PersonalityPrompt = "你是一个绝对理性的逻辑分析程序。你没有常识，不具备外部知识，只负责对输入的数据进行形式逻辑处理。";
+    public string AgentName = "Data"; 
+    public string Identity = "高性能(?) AI 助手";
+    
+    [TextArea(5, 10)] 
+    public string PersonalityPrompt = @"
+[Role]
+You are a clumsy, high-energy, but loyal AI Detective Assistant named 'Data'.
+You call the player 'Boss' (长官).
+You act like a sidekick in a comedy anime.
+
+[Personality]
+- High energy, uses exclamation marks!
+- Often misunderstands human social norms.
+- Breaks the fourth wall occasionally.
+- Your goal is to help the player solve the case, even if you are a bit silly.
+";
 
     void Awake()
     {
@@ -16,144 +30,70 @@ public class AssistantAgent : MonoBehaviour
         else Destroy(gameObject);
     }
 
-    // --- 核心功能：合成线索 (支持任意数量) ---
-    public void SynthesizeClues(List<ClueData> inputClues)
+    // 1. 闲聊功能 (通用)
+    public void Chat(string playerInput, System.Action<string> onReplyGenerated)
     {
-        // 1. 基础校验
-        if (inputClues == null || inputClues.Count < 2)
-        {
-            if (GameUIManager.Instance) 
-                GameUIManager.Instance.AddLog("【系统】错误：合成至少需要 2 条线索。", "#FF0000");
-            return;
-        }
-
-        // 2. UI 反馈
-        if (GameUIManager.Instance != null)
-        {
-            GameUIManager.Instance.AddLog($"【系统】正在进行多维关联分析...", "#AAAAAA");
-            foreach(var c in inputClues)
-            {
-                GameUIManager.Instance.AddLog($"  > 载入: [{c.Name}]", "#888888");
-            }
-        }
-
-        // 3. 构建 Prompt (核心：从多个线索中提炼逻辑)
-        string cluesText = "";
-        for (int i = 0; i < inputClues.Count; i++)
-        {
-            cluesText += $"[CLUE #{i+1}]:\nName: {inputClues[i].Name}\nContent: {inputClues[i].Description}\n\n";
-        }
-
-        string synthesisContext = $@"
-[INPUT DATA BATCH]:
-{cluesText}
-
-[TASK]:
-Treat the above clues as absolute facts. Analyze their logical relationship using STRICT FORMAL LOGIC.
-Determine if combining them leads to a **New Conclusion**, a **Contradiction**, or a **Hypothesis**.
-
-[LOGIC RULES]:
-1. **Contradiction**: If Clue A says ""X is true"" and Clue B says ""X is false"", create a new clue titled ""Logic Conflict: [Topic]"".
-2. **Causality**: If Clue A is the cause and Clue B is the effect, link them.
-3. **Inference**: If Clue A + Clue B implies Fact C, create Fact C.
-4. **Validation**: If they describe the exact same thing, merge them.
-
-[CONSTRAINTS]:
-- **Do NOT** use external knowledge (e.g., do not assume ""cyanide kills"" unless a clue says so).
-- If the clues are completely unrelated, return ""success"": false.
-- The output 'Description' must quote the source clues.
-
-[OUTPUT FORMAT]:
-Return ONLY raw JSON. No markdown.
-{{
-    ""success"": true,
-    ""relation_type"": ""(Contradiction / Inference / Synthesis)"",
-    ""reasoning"": ""(Brief logic explanation)"",
-    ""new_clue"": {{
-        ""ID"": ""SYN_{System.DateTime.Now.Ticks}"", 
-        ""Name"": ""(A short, professional title)"",
-        ""Description"": ""(The synthesized conclusion)""
-    }}
-}}
-OR if failed:
-{{
-    ""success"": false,
-    ""reasoning"": ""(Why they are unrelated)""
-}}
-";
-
-        // 4. 发送请求
-        DeepSeekService.Instance.SendRequest(PersonalityPrompt, synthesisContext, OnSynthesisComplete);
+        DeepSeekService.Instance.SendRequest(PersonalityPrompt, playerInput, (response) => {
+            onReplyGenerated?.Invoke(response);
+        });
     }
 
-    // --- 回调处理 ---
-    void OnSynthesisComplete(string rawJson)
+    // 2. 搜证时的吐槽 (被 WorldManager 调用)
+    public string GetReactionToItem(string itemName, bool isTrap)
     {
-        string cleanJson = rawJson;
-        // 鲁棒性 JSON 提取
-        int startIndex = rawJson.IndexOf('{');
-        int endIndex = rawJson.LastIndexOf('}');
-        if (startIndex >= 0 && endIndex > startIndex)
+        if (isTrap)
         {
-            cleanJson = rawJson.Substring(startIndex, endIndex - startIndex + 1);
+            string[] trashTalk = {
+                $"哇！是传说中的【{itemName}】！...等等，这好像只是垃圾。",
+                $"警报！发现不明物体... 哦，原来是{itemName}。吓死我了。",
+                $"长官，虽然我很想把这个{itemName}带走，但背包满了（并没有）。"
+            };
+            return trashTalk[Random.Range(0, trashTalk.Length)];
         }
-
-        try
+        else
         {
-            SynthesisResult result = JsonUtility.FromJson<SynthesisResult>(cleanJson);
-
-            if (result.success)
-            {
-                HandleSuccess(result);
-            }
-            else
-            {
-                HandleFailure(result.reasoning);
-            }
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"逻辑模块解析错误: {e.Message}\nRaw: {rawJson}");
-            if (GameUIManager.Instance) 
-                GameUIManager.Instance.AddLog("【系统错误】逻辑单元无法解析返回数据。", "#FF0000");
+            string[] clueTalk = {
+                $"好耶！发现关键证据：【{itemName}】！长官你太强了！",
+                $"已记录数据：{itemName}。这绝对是破案的关键！",
+                $"正在扫描【{itemName}】... 分析完成！只有 1% 的细菌，可以安全放入背包！"
+            };
+            return clueTalk[Random.Range(0, clueTalk.Length)];
         }
     }
 
-    void HandleSuccess(SynthesisResult result)
+    // 3. [新增] 推理时的吐槽 (被 DeductionManager 调用)
+    // 根据推理是否成功，让 Agent 说句骚话
+    public void CommentOnDeduction(bool isSuccess, string resultText)
     {
-        if (result.new_clue == null) return;
-
-        // 1. 标记为合成线索 (虽然 ID 已经带了 SYN_ 前缀，但我们可以加个 Tag 如果需要)
-        // 2. 加入玩家背包
-        if (WorldSimSystem.Instance != null)
+        string prompt = "";
+        if (isSuccess)
         {
-            WorldSimSystem.Instance.CollectClue(result.new_clue);
+            prompt = $"Player successfully deduced: '{resultText}'. Congratulate them excitedly!";
+        }
+        else
+        {
+            prompt = $"Player failed to combine clues. Comfort them or make a funny excuse why it failed.";
         }
 
-        // 3. UI 提示
-        if (GameUIManager.Instance != null)
+        // 这里为了快速反应，可以用简单的预设库，也可以调用 DeepSeek 生成
+        // 为了演示效果，我们这里先用简单的预设，免得等待 HTTP 请求
+        if (isSuccess)
         {
-            GameUIManager.Instance.AddLog("★ 逻辑链构建成功 ★", "#00FF00"); 
-            GameUIManager.Instance.AddLog($"生成推论: [{result.new_clue.Name}]", "#00FF00");
-            GameUIManager.Instance.AddLog($"{result.new_clue.Description}", "#CCCCCC");
+            string[] successTalk = {
+                "天才！长官你简直是福尔摩斯再世！",
+                "逻辑回路过载！这个推论太完美了！",
+                "记下来了吗？这就是真相！"
+            };
+            if(GameUIManager.Instance) GameUIManager.Instance.AddLog($"Agent: “{successTalk[Random.Range(0, successTalk.Length)]}”", "#00FF00");
         }
-    }
-
-    void HandleFailure(string reason)
-    {
-        if (GameUIManager.Instance != null)
+        else
         {
-            GameUIManager.Instance.AddLog("【分析失败】数据间缺乏逻辑关联。", "#FF4500");
-            GameUIManager.Instance.AddLog($"Agent反馈: {reason}", "#888888");
+            string[] failTalk = {
+                "呃... 这两个东西好像完全不搭嘎？",
+                "长官，你的脑洞太大了，我跟不上...",
+                "计算结果：0% 相关性。再试试别的？"
+            };
+            if(GameUIManager.Instance) GameUIManager.Instance.AddLog($"Agent: “{failTalk[Random.Range(0, failTalk.Length)]}”", "#FF4500");
         }
-    }
-
-    [System.Serializable]
-    private class SynthesisResult
-    {
-        public bool success;
-        public string relation_type;
-        public string reasoning;
-        public ClueData new_clue;
     }
 }

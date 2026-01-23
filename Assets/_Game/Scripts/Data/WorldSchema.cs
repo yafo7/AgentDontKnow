@@ -18,6 +18,15 @@ public enum SocialStratum
     DeepState = 3    
 }
 
+// 线索等级枚举
+public enum ClueTier
+{
+    Trash = 0, // 无关线索
+    Low = 1,   // 初级线索
+    High = 2,  // 高级线索
+    Core = 3   // 核心线索
+}
+
 // --- 1. 世界状态层 ---
 [System.Serializable]
 public class WorldState
@@ -86,21 +95,23 @@ public class MediaNarrative
 
 // --- 3. 角色档案层 ---
 
-// --- [新增] 线索数据结构 ---
 [System.Serializable]
 public class ClueData
 {
-    public string ID;           // 如 "Clue_Photo"
-    public string Name;         // 如 "Enrt的半张照片"
-    [TextArea] public string Description;  // 如 "照片背面写着..."
+    public string ID;
+    public string Name;
+    [TextArea] public string Description;
+    public ClueTier Tier; 
+    public string TargetNPC_ID; 
 }
 
 [System.Serializable]
 public class NPCProfile
 {
-    public string ID;           
-    public string Name;         
-    public string Identity;     
+    public string ID;
+    public string Name;
+    public string Identity;
+    public NPCPersonalityType Type; 
     public SocialStratum SocialClass; 
     public List<string> TrustedChannels;
     public int MaterialNeeds = 50; 
@@ -110,17 +121,16 @@ public class NPCProfile
     public string ShortTermGoal; 
     public List<string> Tags = new List<string>();
 
-    // 这是 WorldManager 分配给这个特定 NPC 的剧本碎片
-    [TextArea] public string SecretKnowledge;
+    [TextArea] public string SecretKnowledge; 
 
-    // 心理防线阶段 (0=严防死守, 1=动摇, 2=坦白)
     public int DisclosureStage = 0;
+    public List<string> SeenClueIDs = new List<string>();
 
-    // [新增] NPC 持有的关键线索 (可以是 null)
-    public ClueData HeldClue;
+    [TextArea] public string Testimony_L1; 
+    [TextArea] public string Testimony_L2; 
 
-    // [新增] 弱点线索 ID (如果有值，说明必须出示这个线索才能突破到下一阶段)
-    public string RequiredClueID;
+    public string RequiredClue_L1; 
+    public string RequiredClue_L2; 
 }
 
 [System.Serializable]
@@ -131,8 +141,6 @@ public class PlayerProfile
     public int Authority = 20;
     public SocialStratum CurrentClass = SocialStratum.Surface; 
     public List<string> Tags = new List<string>();
-
-    // [新增] 玩家的背包 (收集到的线索)
     public List<ClueData> Inventory = new List<ClueData>();
 }
 
@@ -167,10 +175,17 @@ public class GameSaveData
     public List<LatentEntity> DormantSeeds = new List<LatentEntity>();
     public NarrativeDirector Director = new NarrativeDirector();
     
-    // 动态/叙事数据 (引用 NarrativeSchema.cs 里的类)
+    // 动态/叙事数据
     public StoryChapterContext CurrentChapter = new StoryChapterContext();
     public List<MissionPacket> ActiveMissions = new List<MissionPacket>(); 
     public List<InvestigationReport> PlayerReports = new List<InvestigationReport>();
+
+    // --- [新增] 推理系统核心数据 ---
+    // 1. 推理蓝图 (A+B=C 的正确公式表)
+    public List<DeductionRule> DeductionRules = new List<DeductionRule>();
+    
+    // 2. 结局真相 (用于最后判分)
+    public CaseTruthData CaseTruth = new CaseTruthData();
 }
 
 // --- 工具类 ---
